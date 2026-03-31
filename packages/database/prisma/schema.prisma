@@ -1,0 +1,296 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  SUPER_ADMIN
+  PROJECT_LEAD
+  DEVELOPER
+}
+
+enum ProjectStatus {
+  PLANNING
+  ACTIVE
+  ON_HOLD
+  COMPLETED
+  CANCELLED
+}
+
+enum ProjectWorth {
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum TaskStatus {
+  BACKLOG
+  IN_PROGRESS
+  IN_REVIEW
+  DONE
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum ProjectMemberRole {
+  LEAD
+  DEVELOPER
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+
+  role     UserRole @default(DEVELOPER)
+  isActive Boolean  @default(true)
+
+  avatarUrl String?
+  githubUsername    String?
+  githubAccessToken String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  refreshTokens       RefreshToken[]
+  passwordResetTokens PasswordResetToken[]
+  projectMemberships  ProjectMember[]
+  createdProjects     Project[]            @relation("ProjectCreator")
+  ledProjects         Project[]            @relation("ProjectLead")
+  createdTasks        Task[]               @relation("TaskReporter")
+  assignedTasks       Task[]               @relation("TaskAssignee")
+  taskStatusMoves     TaskStatusHistory[]
+  timeEntries         TimeEntry[]
+  activeTimer         ActiveTimer?
+  uploadedDocuments   SupportingDocument[]
+  auditActions        AuditLog[]
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String @id @default(cuid())
+  userId    String
+  user      User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  tokenHash String   @db.VarChar(255)
+  isRevoked Boolean  @default(false)
+  expiresAt DateTime
+  issuedAt  DateTime @default(now())
+  rotatedAt DateTime?
+
+  userAgent String?
+  ipAddress String?
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+model PasswordResetToken {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  tokenHash String   @db.VarChar(255)
+  isUsed    Boolean  @default(false)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@map("password_reset_tokens")
+}
+
+model Project {
+  id          String  @id @default(cuid())
+  name        String
+  description String?
+  clientName  String?
+
+  status ProjectStatus @default(PLANNING)
+  worth  ProjectWorth  @default(MEDIUM)
+
+  budget Decimal? @db.Decimal(15, 2)
+  price  Decimal? @db.Decimal(15, 2)
+
+  startDate     DateTime?
+  endDate       DateTime?
+  actualEndDate DateTime?
+
+  isArchived Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  createdById   String
+  createdBy     User    @relation("ProjectCreator", fields: [createdById], references: [id])
+  projectLeadId String?
+  projectLead   User?   @relation("ProjectLead", fields: [projectLeadId], references: [id])
+
+  members     ProjectMember[]
+  tasks       Task[]
+  timeEntries TimeEntry[]
+  documents   SupportingDocument[]
+  auditLogs   AuditLog[]
+
+  @@index([status])
+  @@index([isArchived])
+  @@map("projects")
+}
+
+model ProjectMember {
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  role      ProjectMemberRole @default(DEVELOPER)
+  joinedAt  DateTime          @default(now())
+  removedAt DateTime?
+  addedById String
+
+  @@id([projectId, userId])
+  @@index([userId])
+  @@map("project_members")
+}
+
+model Task {
+  id        String  @id @default(cuid())
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  title       String
+  description String?
+
+  status   TaskStatus   @default(BACKLOG)
+  priority TaskPriority @default(MEDIUM)
+  position Int          @default(0)
+
+  reporterId String
+  reporter   User    @relation("TaskReporter", fields: [reporterId], references: [id])
+  assigneeId String?
+  assignee   User?   @relation("TaskAssignee", fields: [assigneeId], references: [id])
+
+  estimatedHours Decimal?  @db.Decimal(6, 2)
+  dueDate        DateTime?
+  tags           String[]
+
+  isArchived Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  statusHistory TaskStatusHistory[]
+  timeEntries   TimeEntry[]
+  activeTimers  ActiveTimer[]
+
+  @@index([projectId, status])
+  @@index([projectId, assigneeId])
+  @@index([isArchived])
+  @@map("tasks")
+}
+
+model TaskStatusHistory {
+  id     String @id @default(cuid())
+  taskId String
+  task   Task   @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  fromStatus   TaskStatus
+  toStatus     TaskStatus
+  fromPosition Int?
+  toPosition   Int?
+
+  movedById String
+  movedBy   User     @relation(fields: [movedById], references: [id])
+  movedAt   DateTime @default(now())
+
+  @@index([taskId])
+  @@index([movedAt])
+  @@map("task_status_history")
+}
+
+model TimeEntry {
+  id        String  @id @default(cuid())
+  taskId    String
+  task      Task    @relation(fields: [taskId], references: [id])
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id])
+  userId    String
+  user      User    @relation(fields: [userId], references: [id])
+
+  description     String?
+  startTime       DateTime
+  endTime         DateTime?
+  durationMinutes Int?
+
+  isManual   Boolean @default(false)
+  isBillable Boolean @default(true)
+
+  date       DateTime
+  isArchived Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([userId, date])
+  @@index([projectId, userId])
+  @@index([taskId])
+  @@map("time_entries")
+}
+
+model ActiveTimer {
+  userId    String  @id
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  taskId    String
+  task      Task    @relation(fields: [taskId], references: [id])
+  projectId String
+
+  startedAt DateTime @default(now())
+
+  @@map("active_timers")
+}
+
+model SupportingDocument {
+  id        String @id @default(cuid())
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  name       String
+  fileUrl    String
+  fileKey    String
+  fileSize   Int
+  mimeType   String
+
+  uploadedById String
+  uploadedBy   User   @relation(fields: [uploadedById], references: [id])
+  uploadedAt   DateTime @default(now())
+
+  @@index([projectId])
+  @@map("supporting_documents")
+}
+
+model AuditLog {
+  id        String @id @default(cuid())
+  userId    String?
+  user      User?   @relation(fields: [userId], references: [id])
+  projectId String?
+  project   Project? @relation(fields: [projectId], references: [id])
+
+  action    String
+  entity    String
+  entityId  String
+  changes   Json?
+
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([entityId])
+  @@map("audit_logs")
+}
