@@ -3,8 +3,9 @@
 **Project**: Developer Performance Tracker (DPT)
 **Client**: Appbay Studio SDN BHD (internal)
 **Repo**: https://github.com/jimmycheok/dev-performance-tracker
-**Version**: 1.0.0
+**Version**: 1.1.0
 **Date**: 2026-03-30
+**Last Amended**: 2026-03-30 — Added Module 13 (Project Documentation)
 **Status**: Firmed — Ready for SDD
 
 ---
@@ -70,6 +71,11 @@ The Developer Performance Tracker is an internal tool for Appbay Studio's softwa
 | Associate GitHub repo with project | ✅ | ✅ (own project) | — |
 | View CTO performance dashboard | ✅ | — | — |
 | View audit log | ✅ | — | — |
+| Create/edit project documentation | ✅ | ✅ | ✅ (assigned project) |
+| Create doc folders | ✅ | ✅ | ✅ (assigned project) |
+| Delete documentation | ✅ | ✅ (own docs) | ✅ (own docs) |
+| Upload images/files in docs | ✅ | ✅ | ✅ (assigned project) |
+| View project documentation | ✅ | ✅ (assigned) | ✅ (assigned) |
 
 ---
 
@@ -204,6 +210,34 @@ previousState (jsonb), nextState (jsonb)
 ipAddress?, userAgent?, createdAt
 ```
 
+### ProjectDocFolder
+```
+id, projectId, name, description?
+position (int)              ← ordering within project
+createdById, createdAt, updatedAt
+isArchived
+```
+
+### ProjectDoc
+```
+id, projectId, folderId?    ← optional folder; null = root level
+title
+content (text)              ← raw Markdown stored as text
+excerpt (string)            ← auto-generated first 200 chars for list preview
+authorId, lastEditedById?
+createdAt, updatedAt
+isArchived
+```
+
+### DocAttachment
+```
+id, docId, projectId (denormalized)
+name                        ← display filename
+fileUrl (S3)
+fileSize, mimeType
+uploadedById, uploadedAt
+```
+
 ---
 
 ## Feature Modules
@@ -307,6 +341,78 @@ ipAddress?, userAgent?, createdAt
 - Email via SES for: milestone trigger, escalation, underperform flag, review reminder
 - Users can opt out of non-critical email types
 
+### Module 13 — Project Documentation
+
+A project-scoped wiki for all members assigned to a project. Simpler than Notion — no nested databases or programmatic blocks — just a clean Markdown editor with file support.
+
+**Access**: All roles (Super Admin, Project Lead, Developer) can read and write docs on their assigned projects. Not gated by role — it is a shared knowledge space.
+
+#### Document Structure
+- Docs live inside a project alongside the Kanban board (separate tab/section in project view)
+- **Folders**: flat one-level folder organisation per project (e.g., "Architecture", "Meeting Notes", "API Docs", "Client Briefs")
+  - Folders can be created, renamed, reordered, and archived
+  - No nested sub-folders — keeps navigation simple and scannable
+- **Root-level docs**: docs without a folder are listed at the top of the sidebar under "Uncategorised"
+- A project starts with no folders and no docs — users build the structure as needed
+
+#### Editor
+- **Markdown editor with toolbar** — WYSIWYG-style toolbar buttons that insert Markdown syntax, while the content is stored and displayed as rendered Markdown
+- Recommended library: **Tiptap** (ProseMirror-based, outputs Markdown; extensible with image, file, code block, and table nodes)
+- Toolbar capabilities:
+  - Headings (H1, H2, H3)
+  - Bold, italic, strikethrough, inline code
+  - Ordered and unordered lists
+  - Blockquote
+  - Code block with syntax highlight
+  - Horizontal rule
+  - Hyperlink (insert/edit URL)
+  - Image inline embed (see Media Uploads below)
+  - Table (basic — insert row/column, delete row/column)
+- Split-pane or toggle between **Edit** and **Preview** modes
+- Content stored as **raw Markdown text** in the database (`content` column, PostgreSQL `text`)
+- Auto-save draft while editing (debounced, every 2 seconds) — saves to local state; explicit **Save** button publishes the update
+
+#### Media Uploads
+- **Inline images**: drag-and-drop or toolbar button → presigned S3 PUT → image URL inserted into Markdown as `![alt](url)`
+- **File attachments**: attached at the bottom of the doc (not inline) — PDF, DOCX, XLSX, ZIP, and other common formats; max 50MB per file
+- Supported image formats for inline embed: PNG, JPG, GIF, WebP, SVG
+- All uploads are stored in S3 under `projects/{projectId}/docs/{docId}/`
+- Stored in `DocAttachment` table; inline image URLs reference S3 directly
+
+#### Doc List / Sidebar
+- Left sidebar within the Documentation tab shows: folder list + ungrouped docs
+- Each folder is collapsible; shows doc count badge
+- Each doc entry shows: title + excerpt (first 200 chars of content) + last edited by + last edited at
+- Search: free-text search across doc titles and content within the project (PostgreSQL full-text search using `tsvector` on `title || content`)
+
+#### Archiving
+- Docs and folders can be archived (soft delete — `isArchived = true`)
+- Archived docs are hidden from the main view but accessible via an "Archived" toggle
+- Archived docs are never hard-deleted — they remain queryable for audit purposes
+- No restore UI needed at MVP — archiving is one-way for simplicity; recovery via Super Admin if needed
+
+#### Permissions Detail
+| Action | Super Admin | Project Lead | Developer |
+|--------|-------------|--------------|-----------|
+| Create doc | ✅ | ✅ | ✅ (assigned project) |
+| Edit any doc | ✅ | ✅ | ✅ (own docs only) |
+| Edit others' doc | ✅ | ✅ | ❌ |
+| Delete/archive own doc | ✅ | ✅ | ✅ |
+| Delete/archive others' doc | ✅ | ✅ | ❌ |
+| Create/rename/archive folder | ✅ | ✅ | ✅ |
+| Upload files/images | ✅ | ✅ | ✅ (assigned project) |
+| View all docs in project | ✅ | ✅ (assigned) | ✅ (assigned) |
+
+> Developers can edit only their own authored docs. Project Leads can edit any doc within their project. Super Admin can edit any doc across all projects.
+
+#### What is NOT in scope (intentionally simple)
+- No real-time collaborative editing (no OT/CRDT) — last-save wins; show "last edited by" to reduce conflicts
+- No doc versioning or change history at MVP — may be added in Phase 5+
+- No comments or inline annotations on docs
+- No doc-to-doc links or cross-referencing (beyond manual hyperlinks)
+- No public sharing or export at MVP
+- No nested folder hierarchy — flat folders only
+
 ---
 
 ## Suggested Phase 5+ Features
@@ -338,6 +444,7 @@ These should be considered in the data model design from day one:
 | Drag-and-drop | @dnd-kit/core + @dnd-kit/sortable |
 | State | TanStack Query + Zustand |
 | Forms | React Hook Form + Zod |
+| Rich Text Editor | Tiptap (ProseMirror-based, Markdown output, image/file/table nodes) |
 | Charts | Recharts |
 | Backend | NestJS + TypeScript |
 | ORM / DB | Prisma + PostgreSQL |
@@ -375,7 +482,7 @@ These should be considered in the data model design from day one:
 | Phase | Scope |
 |-------|-------|
 | **1** | Auth, user management, project CRUD, Kanban board, time logging + timer |
-| **2** | Performance reviews + underperform flag, COC, payment milestones + email, issue escalation |
+| **2** | Performance reviews + underperform flag, COC, payment milestones + email, issue escalation, project documentation |
 | **3** | GitHub OAuth, commit sync, developer activity panel, task linking |
 | **4** | CTO dashboard, charts, PDF/CSV export, audit log viewer |
 | **5+** | Sprint velocity, PR participation, capacity planner, wellbeing check-in, monthly report, goal setting |
